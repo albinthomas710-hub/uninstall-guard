@@ -5,5 +5,5 @@
     android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds"
     android:canRetrieveWindowContent="true"
     android:description="@string/accessibility_desc"
-    android:notificationTimeout="120"
+    android:notificationTimeout="50"
     android:settingsActivity="com.local.uninstallguard.MainActivity" />
