@@ -134,7 +134,20 @@ public class GuardAccessibilityService extends AccessibilityService {
                     "uninstall", "force stop", "clear storage", "clear data",
                     "disable", "app info")) {
                 blockAndGoHome();
+                return;
             }
+        }
+
+        // 3) Block changing Date & Time settings while locked (belt-and-suspenders with monotonic timer).
+        if (containsAny(screenText,
+                "set time automatically",
+                "automatic date & time",
+                "automatic date and time",
+                "use network-provided time",
+                "automatic time zone",
+                "use network-provided time zone",
+                "select time zone")) {
+            blockAndGoHome();
         }
     }
 

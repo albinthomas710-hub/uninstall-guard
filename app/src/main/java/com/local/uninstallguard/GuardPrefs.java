@@ -2,6 +2,8 @@ package com.local.uninstallguard;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.Base64;
 
 import java.nio.charset.StandardCharsets;
@@ -15,6 +17,9 @@ import java.util.Set;
 /**
  * Local-only SharedPreferences store for UninstallGuard.
  * Holds protected packages, cached display labels, lock mode/timer, and salted SHA-256 PIN hash.
+ *
+ * Uses Android's monotonic clock (SystemClock.elapsedRealtime()) + BOOT_COUNT so manually
+ * changing the phone's Date & Time forward cannot bypass an active lock timer.
  */
 public final class GuardPrefs {
 
@@ -28,15 +33,32 @@ public final class GuardPrefs {
     private static final String KEY_PROTECTED_PKGS = "protected_pkgs";
     private static final String KEY_PROTECTED_LABELS = "protected_labels";
     private static final String KEY_LOCK_MODE = "lock_mode";
-    private static final String KEY_LOCK_UNTIL_MS = "lock_until_ms";
+    private static final String KEY_LOCK_UNTIL_MS = "lock_until_ms"; // Legacy fallback only
     private static final String KEY_PIN_SALT = "pin_salt";
     private static final String KEY_PIN_HASH = "pin_hash";
     private static final String KEY_LAST_BLOCK_MS = "last_block_ms";
+
+    // Anti-clock-tamper monotonic anchor keys
+    private static final String KEY_REMAINING_ANCHOR_MS = "remaining_anchor_ms";
+    private static final String KEY_ELAPSED_ANCHOR_MS = "elapsed_anchor_ms";
+    private static final String KEY_BOOT_COUNT = "boot_count";
+    private static final String KEY_TRUSTED_WALL_MS = "trusted_wall_ms";
+
+    private static final long REANCHOR_INTERVAL_MS = 60L * 1000L;
+    private static final long MAX_OFFLINE_REBOOT_CREDIT_MS = 24L * 3600L * 1000L;
 
     private GuardPrefs() {}
 
     private static SharedPreferences prefs(Context ctx) {
         return ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    private static int getBootCount(Context ctx) {
+        try {
+            return Settings.Global.getInt(ctx.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
+        } catch (Exception e) {
+            return -1;
+        }
     }
 
     public static Set<String> getProtectedPackages(Context ctx) {
@@ -74,16 +96,12 @@ public final class GuardPrefs {
     public static String getLockMode(Context ctx) {
         String mode = prefs(ctx).getString(KEY_LOCK_MODE, MODE_NONE);
         if (MODE_TIMER.equals(mode) || MODE_BOTH.equals(mode)) {
-            if (System.currentTimeMillis() >= getLockUntilMs(ctx)) {
+            if (computeRemainingInternal(ctx) <= 0L) {
                 unlockAll(ctx);
                 return MODE_NONE;
             }
         }
         return mode;
-    }
-
-    public static long getLockUntilMs(Context ctx) {
-        return prefs(ctx).getLong(KEY_LOCK_UNTIL_MS, 0L);
     }
 
     public static boolean hasPin(Context ctx) {
@@ -92,16 +110,81 @@ public final class GuardPrefs {
     }
 
     public static boolean isLocked(Context ctx) {
-        String mode = getLockMode(ctx);
-        return !MODE_NONE.equals(mode);
+        return !MODE_NONE.equals(getLockMode(ctx));
     }
 
     public static long getRemainingMs(Context ctx) {
-        String mode = getLockMode(ctx);
+        String mode = prefs(ctx).getString(KEY_LOCK_MODE, MODE_NONE);
         if (MODE_TIMER.equals(mode) || MODE_BOTH.equals(mode)) {
-            return Math.max(0L, getLockUntilMs(ctx) - System.currentTimeMillis());
+            long rem = computeRemainingInternal(ctx);
+            if (rem <= 0L) {
+                unlockAll(ctx);
+                return 0L;
+            }
+            return rem;
         }
         return 0L;
+    }
+
+    /**
+     * Computes remaining lock time using monotonic elapsedRealtime() within the same boot.
+     * On reboot, credits wall-clock delta capped to 24h so jumping the clock forward + rebooting
+     * cannot prematurely unlock a multi-day lock.
+     */
+    private static long computeRemainingInternal(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        long nowElapsed = SystemClock.elapsedRealtime();
+        long nowWall = System.currentTimeMillis();
+        int currentBoot = getBootCount(ctx);
+
+        // Migrate any active v1.0.0 timer cleanly to monotonic anchor format.
+        if (!p.contains(KEY_REMAINING_ANCHOR_MS)) {
+            long legacyUntil = p.getLong(KEY_LOCK_UNTIL_MS, 0L);
+            long rem = Math.max(0L, legacyUntil - nowWall);
+            p.edit()
+                    .putLong(KEY_REMAINING_ANCHOR_MS, rem)
+                    .putLong(KEY_ELAPSED_ANCHOR_MS, nowElapsed)
+                    .putInt(KEY_BOOT_COUNT, currentBoot)
+                    .putLong(KEY_TRUSTED_WALL_MS, nowWall)
+                    .apply();
+            return rem;
+        }
+
+        long anchorRemaining = p.getLong(KEY_REMAINING_ANCHOR_MS, 0L);
+        long anchorElapsed = p.getLong(KEY_ELAPSED_ANCHOR_MS, nowElapsed);
+        int savedBoot = p.getInt(KEY_BOOT_COUNT, currentBoot);
+        long trustedWall = p.getLong(KEY_TRUSTED_WALL_MS, nowWall);
+
+        boolean sameBoot = (savedBoot == currentBoot || savedBoot == -1 || currentBoot == -1)
+                && nowElapsed >= anchorElapsed;
+
+        if (sameBoot) {
+            long elapsedDelta = nowElapsed - anchorElapsed;
+            long remaining = Math.max(0L, anchorRemaining - elapsedDelta);
+            if (elapsedDelta >= REANCHOR_INTERVAL_MS) {
+                // Advance trusted wall time strictly using monotonic elapsedDelta (ignores fake clock jumps).
+                p.edit()
+                        .putLong(KEY_REMAINING_ANCHOR_MS, remaining)
+                        .putLong(KEY_ELAPSED_ANCHOR_MS, nowElapsed)
+                        .putInt(KEY_BOOT_COUNT, currentBoot)
+                        .putLong(KEY_TRUSTED_WALL_MS, trustedWall + elapsedDelta)
+                        .apply();
+            }
+            return remaining;
+        }
+
+        // Reboot occurred: credit offline time up to 24h max per reboot.
+        long rawWallDelta = Math.max(0L, nowWall - trustedWall);
+        long creditedOffline = Math.min(rawWallDelta, MAX_OFFLINE_REBOOT_CREDIT_MS);
+        long newRemaining = Math.max(0L, anchorRemaining - creditedOffline);
+
+        p.edit()
+                .putLong(KEY_REMAINING_ANCHOR_MS, newRemaining)
+                .putLong(KEY_ELAPSED_ANCHOR_MS, nowElapsed)
+                .putInt(KEY_BOOT_COUNT, currentBoot)
+                .putLong(KEY_TRUSTED_WALL_MS, trustedWall + creditedOffline)
+                .apply();
+        return newRemaining;
     }
 
     public static void startLock(Context ctx, String mode, long durationMs, String plainPin) {
@@ -109,8 +192,18 @@ public final class GuardPrefs {
         editor.putString(KEY_LOCK_MODE, mode);
 
         if (MODE_TIMER.equals(mode) || MODE_BOTH.equals(mode)) {
-            editor.putLong(KEY_LOCK_UNTIL_MS, System.currentTimeMillis() + Math.max(1000L, durationMs));
+            long safeDuration = Math.max(1000L, durationMs);
+            long nowWall = System.currentTimeMillis();
+            editor.putLong(KEY_REMAINING_ANCHOR_MS, safeDuration);
+            editor.putLong(KEY_ELAPSED_ANCHOR_MS, SystemClock.elapsedRealtime());
+            editor.putInt(KEY_BOOT_COUNT, getBootCount(ctx));
+            editor.putLong(KEY_TRUSTED_WALL_MS, nowWall);
+            editor.putLong(KEY_LOCK_UNTIL_MS, nowWall + safeDuration);
         } else {
+            editor.remove(KEY_REMAINING_ANCHOR_MS);
+            editor.remove(KEY_ELAPSED_ANCHOR_MS);
+            editor.remove(KEY_BOOT_COUNT);
+            editor.remove(KEY_TRUSTED_WALL_MS);
             editor.putLong(KEY_LOCK_UNTIL_MS, 0L);
         }
 
@@ -137,9 +230,15 @@ public final class GuardPrefs {
         if (addMs <= 0L) {
             return;
         }
-        long currentEnd = Math.max(getLockUntilMs(ctx), System.currentTimeMillis());
+        long currentRemaining = computeRemainingInternal(ctx);
+        long updatedRemaining = currentRemaining + addMs;
+        long nowWall = System.currentTimeMillis();
         prefs(ctx).edit()
-                .putLong(KEY_LOCK_UNTIL_MS, currentEnd + addMs)
+                .putLong(KEY_REMAINING_ANCHOR_MS, updatedRemaining)
+                .putLong(KEY_ELAPSED_ANCHOR_MS, SystemClock.elapsedRealtime())
+                .putInt(KEY_BOOT_COUNT, getBootCount(ctx))
+                .putLong(KEY_TRUSTED_WALL_MS, nowWall)
+                .putLong(KEY_LOCK_UNTIL_MS, nowWall + updatedRemaining)
                 .apply();
     }
 
@@ -166,15 +265,19 @@ public final class GuardPrefs {
         prefs(ctx).edit()
                 .putString(KEY_LOCK_MODE, MODE_NONE)
                 .putLong(KEY_LOCK_UNTIL_MS, 0L)
+                .remove(KEY_REMAINING_ANCHOR_MS)
+                .remove(KEY_ELAPSED_ANCHOR_MS)
+                .remove(KEY_BOOT_COUNT)
+                .remove(KEY_TRUSTED_WALL_MS)
                 .remove(KEY_PIN_SALT)
                 .remove(KEY_PIN_HASH)
                 .apply();
     }
 
     public static boolean shouldThrottleBlock(Context ctx, long cooldownMs) {
-        long now = System.currentTimeMillis();
+        long now = SystemClock.elapsedRealtime();
         long last = prefs(ctx).getLong(KEY_LAST_BLOCK_MS, 0L);
-        if (now - last < cooldownMs) {
+        if (now >= last && now - last < cooldownMs) {
             return true;
         }
         prefs(ctx).edit().putLong(KEY_LAST_BLOCK_MS, now).apply();
