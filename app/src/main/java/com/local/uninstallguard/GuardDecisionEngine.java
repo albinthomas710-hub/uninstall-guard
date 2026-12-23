@@ -196,6 +196,7 @@ public final class GuardDecisionEngine {
                 "uninstallguard protection shortcut",
                 "uninstallguard shortcut",
                 "turn off uninstallguard",
+                "disable uninstallguard",
                 "use service",
                 "stop uninstallguard");
     }

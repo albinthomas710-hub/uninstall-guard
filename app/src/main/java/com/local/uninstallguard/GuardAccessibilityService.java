@@ -37,6 +37,7 @@ public class GuardAccessibilityService extends AccessibilityService {
 
     private long lastActionElapsedMs = 0L;
     private long lastToastElapsedMs = 0L;
+    private String lastSettingsActivityClass = "";
 
     public static boolean isEnabled(Context ctx) {
         int enabled = 0;
@@ -106,6 +107,7 @@ public class GuardAccessibilityService extends AccessibilityService {
         Set<String> protectedPkgs = GuardPrefs.getProtectedPackages(this);
 
         GuardDecisionEngine.Decision decision;
+        String detail = "";
         if (GuardDecisionEngine.isInstallerPackage(rootPkg)) {
             String alertTitle = firstTextByViewId(root, "android:id/alertTitle");
             String message = firstTextByViewId(root, "android:id/message");
@@ -115,11 +117,19 @@ public class GuardAccessibilityService extends AccessibilityService {
                 collectText(root, sb, new int[]{0}, MAX_DIALOG_NODES);
                 fallback = sb.toString();
             }
+            detail = !alertTitle.isEmpty() ? alertTitle : message;
             decision = GuardDecisionEngine.evaluatePackageInstaller(
                     rootPkg, alertTitle, message, fallback, protectedLabels, protectedPkgs
             );
         } else {
-            String className = event.getClassName() == null ? "" : event.getClassName().toString();
+            String rawClass = event.getClassName() == null ? "" : event.getClassName().toString();
+            if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    && rawClass.startsWith("com.android.settings.")) {
+                lastSettingsActivityClass = rawClass;
+            }
+            String effectiveClass = rawClass.startsWith("com.android.settings.")
+                    ? rawClass : lastSettingsActivityClass;
+
             String entityHeaderTitle = firstTextByViewId(root, "com.android.settings:id/entity_header_title");
             if (entityHeaderTitle.isEmpty()) {
                 entityHeaderTitle = firstTextByViewId(root, "com.android.settingslib.widget:id/entity_header_title");
@@ -130,14 +140,15 @@ public class GuardAccessibilityService extends AccessibilityService {
             }
             StringBuilder sb = new StringBuilder();
             collectText(root, sb, new int[]{0}, MAX_SETTINGS_NODES);
+            detail = !entityHeaderTitle.isEmpty() ? entityHeaderTitle : headerFallback;
             decision = GuardDecisionEngine.evaluateSettings(
-                    rootPkg, className, entityHeaderTitle, headerFallback, sb.toString(),
+                    rootPkg, effectiveClass, entityHeaderTitle, headerFallback, sb.toString(),
                     protectedLabels, protectedPkgs
             );
         }
 
         if (decision != GuardDecisionEngine.Decision.ALLOW) {
-            blockAndGoHome();
+            blockAndGoHome(rootPkg, decision.name(), detail);
         }
     }
 
@@ -222,12 +233,17 @@ public class GuardAccessibilityService extends AccessibilityService {
         }
     }
 
-    private void blockAndGoHome() {
+    private void blockAndGoHome(String pkg, String reason, String detail) {
         long now = SystemClock.elapsedRealtime();
         if (now >= lastActionElapsedMs && (now - lastActionElapsedMs) < ACTION_COOLDOWN_MS) {
             return;
         }
         lastActionElapsedMs = now;
+        lastSettingsActivityClass = "";
+
+        try {
+            GuardPrefs.appendBlockLog(this, pkg, reason, detail);
+        } catch (Exception ignored) {}
 
         try {
             performGlobalAction(GLOBAL_ACTION_HOME);

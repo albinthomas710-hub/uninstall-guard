@@ -440,4 +440,96 @@ public class GuardDecisionEngineTest {
                 )
         );
     }
+
+    // ---- 6. Extra regression tests (MiniMisha, Disable phrasing, normalization) ----
+
+    @Test
+    public void allowsMiniMishaAppInfoAndUninstall() {
+        assertEquals(
+                GuardDecisionEngine.Decision.ALLOW,
+                GuardDecisionEngine.evaluatePackageInstaller(
+                        "com.google.android.packageinstaller",
+                        "MiniMisha",
+                        "Do you want to uninstall this app?",
+                        "",
+                        LABELS,
+                        PKGS
+                )
+        );
+        assertEquals(
+                GuardDecisionEngine.Decision.ALLOW,
+                GuardDecisionEngine.evaluateSettings(
+                        "com.android.settings",
+                        "com.android.settings.applications.InstalledAppDetailsTop",
+                        "MiniMisha",
+                        "",
+                        "App info MiniMisha Open Uninstall Force stop Storage & cache",
+                        LABELS,
+                        PKGS
+                )
+        );
+    }
+
+    @Test
+    public void blocksDisableUninstallGuardAccessibilityDetail() {
+        assertEquals(
+                GuardDecisionEngine.Decision.BLOCK_SELF_ACCESSIBILITY,
+                GuardDecisionEngine.evaluateSettings(
+                        "com.android.settings",
+                        "com.android.settings.SubSettings",
+                        "",
+                        "",
+                        "UninstallGuard Protection Disable UninstallGuard On",
+                        LABELS,
+                        PKGS
+                )
+        );
+    }
+
+    @Test
+    public void blocksUninstallTitleWithAppNameOnlyInMessage() {
+        assertEquals(
+                GuardDecisionEngine.Decision.BLOCK_UNINSTALL_DIALOG,
+                GuardDecisionEngine.evaluatePackageInstaller(
+                        "com.google.android.packageinstaller",
+                        "Uninstall this app?",
+                        "BlockP",
+                        "",
+                        LABELS,
+                        PKGS
+                )
+        );
+    }
+
+    @Test
+    public void handlesWhitespaceAndMixedCaseInHeaderAndTitle() {
+        assertEquals(
+                GuardDecisionEngine.Decision.BLOCK_APP_INFO,
+                GuardDecisionEngine.evaluateSettings(
+                        "com.android.settings",
+                        "com.android.settings.SubSettings",
+                        "  BLOCKP  ",
+                        "",
+                        "App info   FORCE STOP   UNINSTALL",
+                        LABELS,
+                        PKGS
+                )
+        );
+    }
+
+    @Test
+    public void blocksDeviceAdminAddWithDeactivateButton() {
+        assertEquals(
+                GuardDecisionEngine.Decision.BLOCK_SELF_DEVICE_ADMIN,
+                GuardDecisionEngine.evaluateSettings(
+                        "com.android.settings",
+                        "com.android.settings.DeviceAdminAdd",
+                        "",
+                        "",
+                        "UninstallGuard  Deactivate  Cancel",
+                        LABELS,
+                        PKGS
+                )
+        );
+    }
 }

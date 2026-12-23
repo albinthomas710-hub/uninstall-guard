@@ -9,14 +9,19 @@ import android.util.Base64;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
 /**
- * Local-only SharedPreferences store for UninstallGuard.
- * Holds protected packages, cached display labels, lock mode/timer, and salted SHA-256 PIN hash.
+ * Local-only SharedPreferences store for UninstallGuard (v1.4.0).
+ * Holds protected packages, cached display labels, lock mode/timer, salted SHA-256 PIN hash,
+ * and a compact local-only decision log (last 20 block events) for full transparency.
  *
  * Uses Android's monotonic clock (SystemClock.elapsedRealtime()) + BOOT_COUNT so manually
  * changing the phone's Date & Time forward cannot bypass an active lock timer.
@@ -37,6 +42,7 @@ public final class GuardPrefs {
     private static final String KEY_PIN_SALT = "pin_salt";
     private static final String KEY_PIN_HASH = "pin_hash";
     private static final String KEY_LAST_BLOCK_MS = "last_block_ms";
+    private static final String KEY_DECISION_LOG = "decision_log";
 
     // Anti-clock-tamper monotonic anchor keys
     private static final String KEY_REMAINING_ANCHOR_MS = "remaining_anchor_ms";
@@ -46,6 +52,7 @@ public final class GuardPrefs {
 
     private static final long REANCHOR_INTERVAL_MS = 60L * 1000L;
     private static final long MAX_OFFLINE_REBOOT_CREDIT_MS = 24L * 3600L * 1000L;
+    private static final int MAX_LOG_ENTRIES = 20;
 
     private GuardPrefs() {}
 
@@ -137,7 +144,7 @@ public final class GuardPrefs {
         long nowWall = System.currentTimeMillis();
         int currentBoot = getBootCount(ctx);
 
-        // Migrate any active v1.0.0 timer cleanly to monotonic anchor format.
+        // Migrate any active legacy timer cleanly to monotonic anchor format.
         if (!p.contains(KEY_REMAINING_ANCHOR_MS)) {
             long legacyUntil = p.getLong(KEY_LOCK_UNTIL_MS, 0L);
             long rem = Math.max(0L, legacyUntil - nowWall);
@@ -230,15 +237,22 @@ public final class GuardPrefs {
         if (addMs <= 0L) {
             return;
         }
+        SharedPreferences p = prefs(ctx);
         long currentRemaining = computeRemainingInternal(ctx);
         long updatedRemaining = currentRemaining + addMs;
-        long nowWall = System.currentTimeMillis();
-        prefs(ctx).edit()
+        // Preserve trustedWall instead of snapping to System.currentTimeMillis() (resists clock jumps).
+        long trustedWall = p.getLong(KEY_TRUSTED_WALL_MS, System.currentTimeMillis());
+        long nowElapsed = SystemClock.elapsedRealtime();
+        long prevElapsed = p.getLong(KEY_ELAPSED_ANCHOR_MS, nowElapsed);
+        long safeDelta = nowElapsed >= prevElapsed ? (nowElapsed - prevElapsed) : 0L;
+        long updatedTrustedWall = trustedWall + safeDelta;
+
+        p.edit()
                 .putLong(KEY_REMAINING_ANCHOR_MS, updatedRemaining)
-                .putLong(KEY_ELAPSED_ANCHOR_MS, SystemClock.elapsedRealtime())
+                .putLong(KEY_ELAPSED_ANCHOR_MS, nowElapsed)
                 .putInt(KEY_BOOT_COUNT, getBootCount(ctx))
-                .putLong(KEY_TRUSTED_WALL_MS, nowWall)
-                .putLong(KEY_LOCK_UNTIL_MS, nowWall + updatedRemaining)
+                .putLong(KEY_TRUSTED_WALL_MS, updatedTrustedWall)
+                .putLong(KEY_LOCK_UNTIL_MS, updatedTrustedWall + updatedRemaining)
                 .apply();
     }
 
@@ -272,6 +286,46 @@ public final class GuardPrefs {
                 .remove(KEY_PIN_SALT)
                 .remove(KEY_PIN_HASH)
                 .apply();
+    }
+
+    // ---- Local-only Decision Log (last 20 block events, never leaves the device) ----
+
+    public static void appendBlockLog(Context ctx, String pkg, String reason, String detail) {
+        String time = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
+        String shortPkg = pkg == null ? "?" : pkg.replace("com.android.", "").replace("com.google.android.", "g.");
+        String cleanDetail = (detail == null || detail.trim().isEmpty()) ? "" : (" [" + detail.trim() + "]");
+        String entry = time + " • " + shortPkg + " → " + reason + cleanDetail;
+
+        List<String> lines = getBlockLog(ctx);
+        lines.add(0, entry);
+        while (lines.size() > MAX_LOG_ENTRIES) {
+            lines.remove(lines.size() - 1);
+        }
+        StringBuilder joined = new StringBuilder();
+        for (int i = 0; i < lines.size(); i++) {
+            if (i > 0) joined.append('\n');
+            joined.append(lines.get(i));
+        }
+        prefs(ctx).edit().putString(KEY_DECISION_LOG, joined.toString()).apply();
+    }
+
+    public static List<String> getBlockLog(Context ctx) {
+        String raw = prefs(ctx).getString(KEY_DECISION_LOG, "");
+        List<String> result = new ArrayList<>();
+        if (raw == null || raw.isEmpty()) {
+            return result;
+        }
+        String[] split = raw.split("\n");
+        for (String line : split) {
+            if (!line.trim().isEmpty()) {
+                result.add(line);
+            }
+        }
+        return result;
+    }
+
+    public static void clearBlockLog(Context ctx) {
+        prefs(ctx).edit().remove(KEY_DECISION_LOG).apply();
     }
 
     public static boolean shouldThrottleBlock(Context ctx, long cooldownMs) {

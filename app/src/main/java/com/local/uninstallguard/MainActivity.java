@@ -8,10 +8,12 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -23,6 +25,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -115,9 +118,11 @@ public class MainActivity extends Activity {
     private EditText pinInput;
     private EditText pinConfirmInput;
     private Button startLockBtn;
+    private TextView blockLogText;
 
     private String selectedMode = GuardPrefs.MODE_BOTH;
     private String currentSearch = "";
+    private boolean lastKnownLocked = false;
 
     private final Runnable tickRunnable = new Runnable() {
         @Override
@@ -156,7 +161,25 @@ public class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(20), dp(16), dp(36));
+        final int padH = dp(16);
+        final int padTopBase = dp(20);
+        final int padBottomBase = dp(36);
+        root.setPadding(padH, padTopBase, padH, padBottomBase);
+        // Android 15 (targetSdk 35) enforces edge-to-edge: keep content clear of status & nav bars.
+        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+            int topInset;
+            int bottomInset;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                topInset = bars.top;
+                bottomInset = bars.bottom;
+            } else {
+                topInset = insets.getSystemWindowInsetTop();
+                bottomInset = insets.getSystemWindowInsetBottom();
+            }
+            root.setPadding(padH, padTopBase + topInset, padH, padBottomBase + bottomInset);
+            return insets;
+        });
         scroll.addView(root);
 
         // 1. Header
@@ -179,7 +202,7 @@ public class MainActivity extends Activity {
         titleCol.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("v1.3.0 • OS-isolated • 100% offline • No Google logout");
+        subtitle.setText("v1.4.0 • OS-isolated • 100% offline • No Google logout");
         subtitle.setTextColor(COLOR_MUTED);
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         titleCol.addView(subtitle);
@@ -513,6 +536,36 @@ public class MainActivity extends Activity {
                         + "5) Negative test: open Meta Muse, open Settings → Apps, or try uninstalling a different unlocked app — 100% unaffected!\n"
                         + "6) After 1 minute it unlocks cleanly."));
         root.addView(tipCard, cardLayoutParams());
+
+        // 7. Local Decision Log Card (transparency: shows exact rule & app for every block)
+        LinearLayout logCard = makeCard(COLOR_CARD, COLOR_BORDER);
+        LinearLayout logHeader = new LinearLayout(this);
+        logHeader.setOrientation(LinearLayout.HORIZONTAL);
+        logHeader.setGravity(Gravity.CENTER_VERTICAL);
+        TextView logTitle = makeSectionTitle("Recent Block Log (Local Only)");
+        logTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        logHeader.addView(logTitle);
+        Button clearLogBtn = makeSmallButton("Clear");
+        clearLogBtn.setOnClickListener(v -> {
+            GuardPrefs.clearBlockLog(this);
+            refreshBlockLogUI();
+            Toast.makeText(this, "Block log cleared", Toast.LENGTH_SHORT).show();
+        });
+        logHeader.addView(clearLogBtn);
+        logCard.addView(logHeader);
+        logCard.addView(makeSmallText("Last 20 blocked attempts (stored only on your phone — zero internet)."));
+
+        blockLogText = makeSmallText("No blocks recorded yet.");
+        blockLogText.setTypeface(Typeface.MONOSPACE);
+        blockLogText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        blockLogText.setTextColor(COLOR_TEXT);
+        blockLogText.setPadding(dp(10), dp(8), dp(10), dp(8));
+        blockLogText.setBackground(roundRect(COLOR_BG, dp(8), COLOR_BORDER));
+        LinearLayout.LayoutParams logParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        logParams.setMargins(0, dp(8), 0, 0);
+        logCard.addView(blockLogText, logParams);
+        root.addView(logCard, cardLayoutParams());
 
         updateModeChipUI();
         setContentView(scroll);
@@ -894,12 +947,18 @@ public class MainActivity extends Activity {
         accessActionBtn.setText(accessOn ? "Active" : "Enable");
 
         refreshLockStateUI();
+        refreshBlockLogUI();
         renderAppsList();
     }
 
     private void refreshLockStateUI() {
         String mode = GuardPrefs.getLockMode(this);
         boolean locked = !GuardPrefs.MODE_NONE.equals(mode);
+
+        if (locked != lastKnownLocked) {
+            lastKnownLocked = locked;
+            renderAppsList();
+        }
 
         if (locked) {
             setBadge(statusBadge, "LOCKED", Color.parseColor("#FCA5A5"), COLOR_DANGER_BG);
@@ -927,6 +986,24 @@ public class MainActivity extends Activity {
             lockedCard.setVisibility(View.GONE);
             startLockCard.setVisibility(View.VISIBLE);
         }
+        refreshBlockLogUI();
+    }
+
+    private void refreshBlockLogUI() {
+        if (blockLogText == null) {
+            return;
+        }
+        List<String> lines = GuardPrefs.getBlockLog(this);
+        if (lines.isEmpty()) {
+            blockLogText.setText("No blocks recorded yet.");
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < lines.size(); i++) {
+            if (i > 0) sb.append('\n');
+            sb.append(lines.get(i));
+        }
+        blockLogText.setText(sb.toString());
     }
 
     private void updateProtectedCountBadge(int count) {
