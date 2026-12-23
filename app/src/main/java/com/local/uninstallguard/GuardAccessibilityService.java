@@ -187,6 +187,28 @@ public class GuardAccessibilityService extends AccessibilityService {
                 }
             }
         } catch (Exception ignored) {}
+
+        // Android 14/15/16 Jetpack Compose SpaActivity App Info has no view IDs:
+        // the app's exact name is the first non-empty TextView inside the main ScrollView.
+        return firstTextInFirstScrollView(root, new int[]{0}, 40);
+    }
+
+    private static String firstTextInFirstScrollView(AccessibilityNodeInfo node, int[] count, int limit) {
+        if (node == null || count[0] >= limit) {
+            return "";
+        }
+        count[0]++;
+        CharSequence cls = node.getClassName();
+        if (cls != null && "android.widget.ScrollView".contentEquals(cls)) {
+            return firstNonEmptyChildText(node, new int[]{0}, 8);
+        }
+        int childCount = node.getChildCount();
+        for (int i = 0; i < childCount && count[0] < limit; i++) {
+            String found = firstTextInFirstScrollView(node.getChild(i), count, limit);
+            if (!found.isEmpty()) {
+                return found;
+            }
+        }
         return "";
     }
 

@@ -532,4 +532,38 @@ public class GuardDecisionEngineTest {
                 )
         );
     }
+
+    // ---- 7. Real-device regression: Android 15/16 Jetpack Compose SpaActivity App Info ----
+
+    @Test
+    public void blocksComposeSpaActivityAppInfoForBlockP() {
+        assertEquals(
+                GuardDecisionEngine.Decision.BLOCK_APP_INFO,
+                GuardDecisionEngine.evaluateSettings(
+                        "com.android.settings",
+                        "com.android.settings.spa.SpaActivity",
+                        "",
+                        "BlockP",
+                        "App info BlockP Archive Uninstall Force stop Open",
+                        LABELS,
+                        PKGS
+                )
+        );
+    }
+
+    @Test
+    public void allowsComposeSpaActivityAppInfoForOtherApps() {
+        assertEquals(
+                GuardDecisionEngine.Decision.ALLOW,
+                GuardDecisionEngine.evaluateSettings(
+                        "com.android.settings",
+                        "com.android.settings.spa.SpaActivity",
+                        "",
+                        "MiniMisha",
+                        "App info MiniMisha Archive Uninstall Force stop Open",
+                        LABELS,
+                        PKGS
+                )
+        );
+    }
 }

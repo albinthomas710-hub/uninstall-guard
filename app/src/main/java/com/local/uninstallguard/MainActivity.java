@@ -202,7 +202,7 @@ public class MainActivity extends Activity {
         titleCol.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("v1.4.0 • OS-isolated • 100% offline • No Google logout");
+        subtitle.setText("v1.5.0 • OS-isolated • 100% offline • No Google logout");
         subtitle.setTextColor(COLOR_MUTED);
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         titleCol.addView(subtitle);

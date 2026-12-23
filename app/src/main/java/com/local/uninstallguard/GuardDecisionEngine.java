@@ -147,7 +147,7 @@ public final class GuardDecisionEngine {
 
         // 4. Protect App Info & Storage sub-page ONLY when the exact header title matches a ticked app (or self).
         boolean hasAppInfoControls = containsAny(text,
-                "uninstall", "force stop", "clear storage", "clear data", "disable");
+                "uninstall", "force stop", "clear storage", "clear data", "disable", "archive");
         if (hasAppInfoControls) {
             if (!header.isEmpty()) {
                 if (matchesAnyTargetExact(header, protectedLabels, protectedPackages)) {
@@ -155,10 +155,12 @@ public final class GuardDecisionEngine {
                 }
                 return Decision.ALLOW;
             }
-            // Fallback ONLY on explicit App Info activities where header resource ID differs.
-            boolean isAppInfoClass = cls.contains("installedappdetails")
-                    || cls.contains("appinfodashboard");
-            if (isAppInfoClass && !fallbackHeader.isEmpty()
+            // Fallback for Android 14/15/16 Jetpack Compose SpaActivity App Info (no entity_header_title view ID).
+            boolean isAppInfoScreen = cls.contains("installedappdetails")
+                    || cls.contains("appinfodashboard")
+                    || cls.contains("spaactivity")
+                    || text.contains("app info");
+            if (isAppInfoScreen && !fallbackHeader.isEmpty()
                     && matchesAnyTargetExact(fallbackHeader, protectedLabels, protectedPackages)) {
                 return Decision.BLOCK_APP_INFO;
             }
