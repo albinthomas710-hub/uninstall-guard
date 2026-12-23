@@ -1,9 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  STRICT OS-LEVEL ISOLATION:
+  android:packageNames guarantees Android itself physically BLOCKS this service
+  from receiving ANY event from Meta Muse, WhatsApp, Instagram, Chrome, YouTube,
+  banking apps, games, launchers, or SystemUI notifications.
+  flagRetrieveInteractiveWindows is intentionally omitted (no reading other windows).
+-->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds"
+    android:accessibilityFlags="flagReportViewIds"
     android:canRetrieveWindowContent="true"
     android:description="@string/accessibility_desc"
-    android:notificationTimeout="50"
+    android:notificationTimeout="80"
+    android:packageNames="com.android.settings,com.android.packageinstaller,com.google.android.packageinstaller"
     android:settingsActivity="com.local.uninstallguard.MainActivity" />

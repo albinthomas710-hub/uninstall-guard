@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">UninstallGuard</string>
-    <string name="device_admin_desc">Protects your selected apps from impulsive uninstallation while a self-control lock is active.</string>
+    <string name="device_admin_desc">Prevents casual uninstalling of UninstallGuard while your self-control lock is active.</string>
     <string name="accessibility_label">UninstallGuard Protection</string>
-    <string name="accessibility_desc">Only active during your self-control lock timer. Blocks opening the uninstall, app info, or device admin deactivation screens for apps you chose to protect. Works 100% offline.</string>
+    <string name="accessibility_desc">Strictly restricted by Android to Settings and Package Installer only (zero access to your other apps or notifications). Active only while your lock timer is running. 100% offline.</string>
 </resources>

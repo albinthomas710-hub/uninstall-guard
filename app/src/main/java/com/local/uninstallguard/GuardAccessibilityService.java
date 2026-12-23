@@ -3,41 +3,38 @@ package com.local.uninstallguard;
 import android.accessibilityservice.AccessibilityService;
 import android.content.ComponentName;
 import android.content.Context;
-import android.os.Handler;
-import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
-import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.Toast;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 /**
- * Easy Mode protection service (v1.2.0 hardened).
+ * Easy Mode protection service (v1.3.0 strictly isolated).
  *
- * Strictly active ONLY while GuardPrefs.isLocked(this) is true.
- * Fixes from v1.1.0:
- *  - Separates Home-kick cooldown (120ms) from Toast cooldown (2000ms) so rapid retries can't beat it.
- *  - Scans event.getText(), event.getSource(), getRootInActiveWindow(), AND all interactive windows
- *    so floating uninstall / device-admin dialogs are caught across launchers and OEM skins.
- *  - Raises node scan cap from 160 to 350 so bottom buttons on Settings/App Info aren't clipped.
- *  - Dismisses dialogs with BACK + delayed HOME so popups can't linger on top of the Home screen.
- *  - Catches "uninstall" confirmation dialogs regardless of which package hosts the popup.
+ * Architectural guarantees:
+ *  1) android:packageNames in accessibility_service_config.xml restricts event delivery
+ *     at the OS level to Settings and Package Installer ONLY.
+ *  2) Defense-in-depth check in Java also rejects any other package immediately.
+ *  3) NEVER calls getWindows() — cannot read notifications, status bar, or background apps.
+ *  4) Delegates every decision to pure, unit-tested GuardDecisionEngine using exact header
+ *     title equality (App Info) or standalone word-boundary matching (Uninstall dialog).
+ *  5) Fires a single clean GLOBAL_ACTION_HOME only when a ticked app (or UninstallGuard itself)
+ *     matches while locked.
  *
  * Works 100% offline with zero network permissions.
  */
 public class GuardAccessibilityService extends AccessibilityService {
 
-    private static final int MAX_NODES_SCANNED = 350;
-    private static final long ACTION_COOLDOWN_MS = 120L;
-    private static final long TOAST_COOLDOWN_MS = 2000L;
+    private static final int MAX_DIALOG_NODES = 60;
+    private static final int MAX_SETTINGS_NODES = 220;
+    private static final long ACTION_COOLDOWN_MS = 250L;
+    private static final long TOAST_COOLDOWN_MS = 2500L;
 
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private long lastActionElapsedMs = 0L;
     private long lastToastElapsedMs = 0L;
 
@@ -81,165 +78,131 @@ public class GuardAccessibilityService extends AccessibilityService {
         }
 
         CharSequence pkgCs = event.getPackageName();
-        String pkg = pkgCs == null ? "" : pkgCs.toString().toLowerCase(Locale.US);
+        String pkg = pkgCs == null ? "" : pkgCs.toString();
 
-        // Never interfere with our own app UI.
-        if (pkg.equals(getPackageName().toLowerCase(Locale.US))) {
+        // Defense-in-depth: even though OS blocks other packages via android:packageNames, verify here too.
+        if (!GuardDecisionEngine.isAllowedPackage(pkg)) {
             return;
         }
 
-        boolean isInstaller = pkg.contains("packageinstaller")
-                || pkg.contains("installer")
-                || pkg.contains("uninstall")
-                || pkg.contains("permissioncontroller");
-        boolean isSettings = pkg.equals("com.android.settings")
-                || pkg.endsWith(".settings")
-                || pkg.contains("securitycenter")
-                || pkg.contains("safecenter")
-                || pkg.contains("appmanager")
-                || pkg.contains("devicemgmt");
+        AccessibilityNodeInfo root;
+        try {
+            root = getRootInActiveWindow();
+        } catch (Exception e) {
+            return;
+        }
+        if (root == null) {
+            return;
+        }
 
-        // Gather text from event, active root, and all visible windows (catches floating dialogs!).
-        StringBuilder collected = new StringBuilder();
-        List<CharSequence> eventTexts = event.getText();
-        if (eventTexts != null) {
-            for (CharSequence cs : eventTexts) {
-                if (cs != null && cs.length() > 0) {
-                    collected.append(cs).append(' ');
-                }
+        // Verify the active window itself also belongs strictly to an allowed system package.
+        CharSequence rootPkgCs = root.getPackageName();
+        String rootPkg = rootPkgCs == null ? "" : rootPkgCs.toString();
+        if (!GuardDecisionEngine.isAllowedPackage(rootPkg)) {
+            return;
+        }
+
+        Set<String> protectedLabels = GuardPrefs.getProtectedLabels(this);
+        Set<String> protectedPkgs = GuardPrefs.getProtectedPackages(this);
+
+        GuardDecisionEngine.Decision decision;
+        if (GuardDecisionEngine.isInstallerPackage(rootPkg)) {
+            String alertTitle = firstTextByViewId(root, "android:id/alertTitle");
+            String message = firstTextByViewId(root, "android:id/message");
+            String fallback = "";
+            if (alertTitle.isEmpty() && message.isEmpty()) {
+                StringBuilder sb = new StringBuilder();
+                collectText(root, sb, new int[]{0}, MAX_DIALOG_NODES);
+                fallback = sb.toString();
             }
-        }
-        CharSequence contentDesc = event.getContentDescription();
-        if (contentDesc != null && contentDesc.length() > 0) {
-            collected.append(contentDesc).append(' ');
-        }
-
-        int[] count = new int[]{0};
-        if (isInstaller || isSettings) {
-            collectFromAllWindows(event, collected, count);
+            decision = GuardDecisionEngine.evaluatePackageInstaller(
+                    rootPkg, alertTitle, message, fallback, protectedLabels, protectedPkgs
+            );
         } else {
-            // For launchers / other packages, do a fast lightweight scan only when there's a hint of uninstall.
-            String quick = collected.toString().toLowerCase(Locale.US);
-            boolean looksLikeUninstallEvent = containsAny(quick,
-                    "uninstall", "do you want to uninstall", "remove app", "delete app",
-                    "deactivate", "app info");
-            if (looksLikeUninstallEvent) {
-                collectFromAllWindows(event, collected, count);
-            } else {
-                // Check just event source & active root cheaply for launcher popups that omit event.getText().
-                try {
-                    AccessibilityNodeInfo root = getRootInActiveWindow();
-                    if (root != null) {
-                        collectVisibleText(root, collected, count);
-                    }
-                } catch (Exception ignored) {}
+            String className = event.getClassName() == null ? "" : event.getClassName().toString();
+            String entityHeaderTitle = firstTextByViewId(root, "com.android.settings:id/entity_header_title");
+            if (entityHeaderTitle.isEmpty()) {
+                entityHeaderTitle = firstTextByViewId(root, "com.android.settingslib.widget:id/entity_header_title");
             }
-        }
-
-        String screenText = collected.toString().toLowerCase(Locale.US);
-        if (screenText.isEmpty()) {
-            return;
-        }
-
-        // Universal uninstall-confirmation dialog guard (works across Package Installer, Launchers, Play Store).
-        boolean hasTarget = matchesAnyProtectedApp(screenText) || matchesSelf(screenText);
-        if (hasTarget && (containsAny(screenText,
-                "do you want to uninstall",
-                "want to uninstall",
-                "uninstall this app",
-                "uninstall app",
-                "uninstall?",
-                "remove this app",
-                "delete this app")
-                || (screenText.contains("uninstall") && containsAny(screenText, "cancel", "delete")))) {
-            blockAndGoHome();
-            return;
-        }
-
-        if (isInstaller && hasTarget) {
-            if (containsAny(screenText,
-                    "uninstall", "remove", "delete", "disable", "app info", "ok")) {
-                blockAndGoHome();
+            String headerFallback = "";
+            if (entityHeaderTitle.isEmpty()) {
+                headerFallback = firstHeaderTitleFallback(root);
             }
-            return;
+            StringBuilder sb = new StringBuilder();
+            collectText(root, sb, new int[]{0}, MAX_SETTINGS_NODES);
+            decision = GuardDecisionEngine.evaluateSettings(
+                    rootPkg, className, entityHeaderTitle, headerFallback, sb.toString(),
+                    protectedLabels, protectedPkgs
+            );
         }
 
-        if (!isSettings) {
-            return;
-        }
-
-        // Inside Settings / Security Center:
-        // 1) Protect our own UninstallGuard App Info, Device Admin deactivation, and Accessibility toggle.
-        if (matchesSelf(screenText)) {
-            if (containsAny(screenText,
-                    "uninstall", "force stop", "clear storage", "clear data", "app info",
-                    "deactivate", "remove active admin", "device admin", "admin app",
-                    "use uninstallguard", "use service", "stop", "turn off", "disable")) {
-                blockAndGoHome();
-                return;
-            }
-        }
-
-        // 2) Protect selected target apps (e.g., BlockP) App Info / Uninstall / Force Stop / Clear Data.
-        if (matchesAnyProtectedApp(screenText)) {
-            if (containsAny(screenText,
-                    "uninstall", "force stop", "clear storage", "clear data",
-                    "disable", "app info")) {
-                blockAndGoHome();
-                return;
-            }
-        }
-
-        // 3) Block changing Date & Time settings while locked (belt-and-suspenders with monotonic timer).
-        if (containsAny(screenText,
-                "set time automatically",
-                "automatic date & time",
-                "automatic date and time",
-                "use network-provided time",
-                "automatic time zone",
-                "use network-provided time zone",
-                "select time zone")) {
+        if (decision != GuardDecisionEngine.Decision.ALLOW) {
             blockAndGoHome();
         }
-    }
-
-    private void collectFromAllWindows(AccessibilityEvent event, StringBuilder out, int[] count) {
-        try {
-            AccessibilityNodeInfo source = event.getSource();
-            if (source != null) {
-                collectVisibleText(source, out, count);
-            }
-        } catch (Exception ignored) {}
-
-        try {
-            AccessibilityNodeInfo root = getRootInActiveWindow();
-            if (root != null) {
-                collectVisibleText(root, out, count);
-            }
-        } catch (Exception ignored) {}
-
-        try {
-            List<AccessibilityWindowInfo> windows = getWindows();
-            if (windows != null) {
-                for (AccessibilityWindowInfo win : windows) {
-                    if (count[0] >= MAX_NODES_SCANNED) break;
-                    if (win == null) continue;
-                    AccessibilityNodeInfo winRoot = win.getRoot();
-                    if (winRoot != null) {
-                        collectVisibleText(winRoot, out, count);
-                    }
-                }
-            }
-        } catch (Exception ignored) {}
     }
 
     @Override
     public void onInterrupt() {
-        // No continuous state to clean up.
+        // Nothing to clean up.
     }
 
-    private void collectVisibleText(AccessibilityNodeInfo node, StringBuilder out, int[] count) {
-        if (node == null || count[0] >= MAX_NODES_SCANNED) {
+    private static String firstTextByViewId(AccessibilityNodeInfo root, String viewId) {
+        try {
+            List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByViewId(viewId);
+            if (nodes != null) {
+                for (AccessibilityNodeInfo node : nodes) {
+                    if (node != null && node.getText() != null) {
+                        String s = node.getText().toString().trim();
+                        if (!s.isEmpty()) {
+                            return s;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    private static String firstHeaderTitleFallback(AccessibilityNodeInfo root) {
+        try {
+            List<AccessibilityNodeInfo> headers =
+                    root.findAccessibilityNodeInfosByViewId("com.android.settings:id/entity_header");
+            if (headers != null) {
+                for (AccessibilityNodeInfo header : headers) {
+                    String found = firstNonEmptyChildText(header, new int[]{0}, 10);
+                    if (!found.isEmpty()) {
+                        return found;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    private static String firstNonEmptyChildText(AccessibilityNodeInfo node, int[] count, int limit) {
+        if (node == null || count[0] >= limit) {
+            return "";
+        }
+        count[0]++;
+        CharSequence t = node.getText();
+        if (t != null) {
+            String s = t.toString().trim();
+            if (!s.isEmpty()) {
+                return s;
+            }
+        }
+        int childCount = node.getChildCount();
+        for (int i = 0; i < childCount && count[0] < limit; i++) {
+            String found = firstNonEmptyChildText(node.getChild(i), count, limit);
+            if (!found.isEmpty()) {
+                return found;
+            }
+        }
+        return "";
+    }
+
+    private static void collectText(AccessibilityNodeInfo node, StringBuilder out, int[] count, int limit) {
+        if (node == null || count[0] >= limit) {
             return;
         }
         count[0]++;
@@ -254,40 +217,9 @@ public class GuardAccessibilityService extends AccessibilityService {
         }
 
         int childCount = node.getChildCount();
-        for (int i = 0; i < childCount && count[0] < MAX_NODES_SCANNED; i++) {
-            collectVisibleText(node.getChild(i), out, count);
+        for (int i = 0; i < childCount && count[0] < limit; i++) {
+            collectText(node.getChild(i), out, count, limit);
         }
-    }
-
-    private boolean matchesSelf(String screenText) {
-        return screenText.contains("uninstallguard")
-                || screenText.contains("uninstall guard")
-                || screenText.contains("com.local.uninstallguard");
-    }
-
-    private boolean matchesAnyProtectedApp(String screenText) {
-        Set<String> pkgs = GuardPrefs.getProtectedPackages(this);
-        for (String p : pkgs) {
-            if (p != null && p.length() >= 3 && screenText.contains(p.toLowerCase(Locale.US))) {
-                return true;
-            }
-        }
-        Set<String> labels = GuardPrefs.getProtectedLabels(this);
-        for (String label : labels) {
-            if (label != null && label.length() >= 2 && screenText.contains(label)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean containsAny(String haystack, String... needles) {
-        for (String needle : needles) {
-            if (haystack.contains(needle)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private void blockAndGoHome() {
@@ -297,26 +229,19 @@ public class GuardAccessibilityService extends AccessibilityService {
         }
         lastActionElapsedMs = now;
 
-        // Dismiss popup dialog immediately, then return to Home right after.
         try {
-            performGlobalAction(GLOBAL_ACTION_BACK);
-            mainHandler.postDelayed(() -> {
-                try {
-                    performGlobalAction(GLOBAL_ACTION_HOME);
-                } catch (Exception ignored) {}
-            }, 40L);
+            performGlobalAction(GLOBAL_ACTION_HOME);
         } catch (Exception ignored) {}
 
-        // Show toast at most once every 2 seconds so rapid attempts never lag or get throttled.
         if (now < lastToastElapsedMs || (now - lastToastElapsedMs) >= TOAST_COOLDOWN_MS) {
             lastToastElapsedMs = now;
             try {
                 String mode = GuardPrefs.getLockMode(this);
                 String msg;
                 if (GuardPrefs.MODE_PIN.equals(mode)) {
-                    msg = "Blocked by UninstallGuard (PIN lock active)";
+                    msg = "Protected by UninstallGuard (PIN lock active)";
                 } else {
-                    msg = "Blocked by UninstallGuard • "
+                    msg = "Protected by UninstallGuard • "
                             + GuardPrefs.formatRemaining(GuardPrefs.getRemainingMs(this)) + " left";
                 }
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();

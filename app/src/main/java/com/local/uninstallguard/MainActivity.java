@@ -98,6 +98,7 @@ public class MainActivity extends Activity {
     private TextView accessStatusBadge;
     private Button accessActionBtn;
     private TextView protectedCountText;
+    private TextView protectedSummaryText;
 
     private EditText searchInput;
     private LinearLayout appsListContainer;
@@ -178,7 +179,7 @@ public class MainActivity extends Activity {
         titleCol.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Easy Mode • 100% offline • No Google logout");
+        subtitle.setText("v1.3.0 • OS-isolated • 100% offline • No Google logout");
         subtitle.setTextColor(COLOR_MUTED);
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         titleCol.addView(subtitle);
@@ -187,6 +188,20 @@ public class MainActivity extends Activity {
         header.addView(titleCol);
         header.addView(statusBadge);
         root.addView(header);
+
+        // Strict Isolation Guarantee Card
+        LinearLayout isoCard = makeCard(COLOR_ACCENT_BG, COLOR_ACCENT);
+        TextView isoTitle = makeBodyText("Strict Isolation Enabled");
+        isoTitle.setTextColor(Color.parseColor("#6EE7B7"));
+        isoTitle.setTypeface(null, Typeface.BOLD);
+        isoCard.addView(isoTitle);
+        TextView isoBody = makeSmallText(
+                "Android itself restricts this service to Settings and Package Installer only. "
+                        + "Zero access to Meta Muse, WhatsApp, Chrome, banking, notifications, or internet. "
+                        + "Only the exact apps you tick below (+ UninstallGuard) can trigger a lock.");
+        isoBody.setTextColor(Color.parseColor("#D1FAE5"));
+        isoCard.addView(isoBody);
+        root.addView(isoCard, cardLayoutParams());
 
         // 2. Active Lock Card (shown when locked)
         lockedCard = makeCard(COLOR_DANGER_BG, Color.parseColor("#7F1D1D"));
@@ -323,6 +338,11 @@ public class MainActivity extends Activity {
 
         appsCard.addView(makeSmallText(
                 "Select BlockP (and any other blocker you want protected). While locked, you can add apps but cannot uncheck them."));
+
+        protectedSummaryText = makeSmallText("Active list: UninstallGuard only");
+        protectedSummaryText.setTextColor(Color.parseColor("#6EE7B7"));
+        protectedSummaryText.setPadding(0, dp(4), 0, 0);
+        appsCard.addView(protectedSummaryText);
 
         searchInput = makeEditText("Search apps (e.g. BlockP)...", InputType.TYPE_CLASS_TEXT);
         LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(
@@ -487,10 +507,11 @@ public class MainActivity extends Activity {
         tipCard.addView(makeSectionTitle("Quick Test First"));
         tipCard.addView(makeSmallText(
                 "1) Turn on Device Admin & Accessibility Guard above.\n"
-                        + "2) Check BlockP in Protected Apps.\n"
+                        + "2) Check ONLY the app(s) you want protected (e.g., BlockP).\n"
                         + "3) Tap \"1 min (Test)\" + Start Protection Lock.\n"
-                        + "4) Try uninstalling BlockP or opening its App Info — it should immediately send you back to Home.\n"
-                        + "5) After 1 minute it unlocks cleanly. Then set your real lock duration!"));
+                        + "4) Positive test: try uninstalling BlockP or opening its App Info — kicked to Home.\n"
+                        + "5) Negative test: open Meta Muse, open Settings → Apps, or try uninstalling a different unlocked app — 100% unaffected!\n"
+                        + "6) After 1 minute it unlocks cleanly."));
         root.addView(tipCard, cardLayoutParams());
 
         updateModeChipUI();
@@ -910,6 +931,26 @@ public class MainActivity extends Activity {
 
     private void updateProtectedCountBadge(int count) {
         protectedCountText.setText(count + " selected");
+        if (protectedSummaryText != null) {
+            Set<String> pkgs = GuardPrefs.getProtectedPackages(this);
+            if (pkgs.isEmpty()) {
+                protectedSummaryText.setText("Active list: UninstallGuard only (tick BlockP below)");
+            } else {
+                List<String> names = new ArrayList<>();
+                for (String pkg : pkgs) {
+                    String lbl = pkgToLabel.get(pkg);
+                    names.add(lbl != null && !lbl.isEmpty() ? lbl : pkg);
+                }
+                Collections.sort(names, String::compareToIgnoreCase);
+                StringBuilder sb = new StringBuilder("Active list: ");
+                for (int i = 0; i < names.size(); i++) {
+                    if (i > 0) sb.append(", ");
+                    sb.append(names.get(i));
+                }
+                sb.append(" + UninstallGuard");
+                protectedSummaryText.setText(sb.toString());
+            }
+        }
     }
 
     private void updateModeChipUI() {

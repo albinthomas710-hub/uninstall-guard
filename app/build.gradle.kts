@@ -10,8 +10,8 @@ android {
         applicationId = "com.local.uninstallguard"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
     }
 
     buildTypes {
@@ -29,4 +29,7 @@ android {
     }
 }
 
-// Intentionally zero external dependencies: tiny, auditable, fully offline APK.
+dependencies {
+    // Test-only dependency — zero external libraries are packaged into the APK.
+    testImplementation("junit:junit:4.13.2")
+}
