@@ -220,7 +220,7 @@ public class MainActivity extends Activity {
         isoCard.addView(isoTitle);
         TextView isoBody = makeSmallText(
                 "Android itself restricts this service to Settings and Package Installer only. "
-                        + "Zero access to Meta Muse, WhatsApp, Chrome, banking, notifications, or internet. "
+                        + "Zero access to WhatsApp, Chrome, AI apps, banking, notifications, or internet. "
                         + "Only the exact apps you tick below (+ UninstallGuard) can trigger a lock.");
         isoBody.setTextColor(Color.parseColor("#D1FAE5"));
         isoCard.addView(isoBody);
@@ -533,7 +533,7 @@ public class MainActivity extends Activity {
                         + "2) Check ONLY the app(s) you want protected (e.g., BlockP).\n"
                         + "3) Tap \"1 min (Test)\" + Start Protection Lock.\n"
                         + "4) Positive test: try uninstalling BlockP or opening its App Info — kicked to Home.\n"
-                        + "5) Negative test: open Meta Muse, open Settings → Apps, or try uninstalling a different unlocked app — 100% unaffected!\n"
+                        + "5) Negative test: open other apps, open Settings → Apps, or try uninstalling a different unlocked app — 100% unaffected!\n"
                         + "6) After 1 minute it unlocks cleanly."));
         root.addView(tipCard, cardLayoutParams());
 

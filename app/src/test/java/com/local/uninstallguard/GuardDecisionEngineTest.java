@@ -21,8 +21,8 @@ public class GuardDecisionEngineTest {
     // ---- 1. Package-level isolation ----
 
     @Test
-    public void rejectsMetaMuseAndAllUserApps() {
-        assertFalse(GuardDecisionEngine.isAllowedPackage("com.meta.muse"));
+    public void rejectsUserAppsAndSystemUi() {
+        assertFalse(GuardDecisionEngine.isAllowedPackage("com.example.chat"));
         assertFalse(GuardDecisionEngine.isAllowedPackage("com.facebook.katana"));
         assertFalse(GuardDecisionEngine.isAllowedPackage("com.whatsapp"));
         assertFalse(GuardDecisionEngine.isAllowedPackage("com.instagram.android"));
@@ -105,7 +105,7 @@ public class GuardDecisionEngineTest {
                         "com.android.packageinstaller",
                         "",
                         "",
-                        "Meta Muse AI Do you want to uninstall this app? Cancel Uninstall",
+                        "Notes App Do you want to uninstall this app? Cancel Uninstall",
                         LABELS,
                         PKGS
                 )
@@ -192,7 +192,7 @@ public class GuardDecisionEngineTest {
                         "com.android.settings.SubSettings",
                         "",
                         "",
-                        "All apps Search BlockP 42 MB Meta Muse 180 MB UninstallGuard 1 MB WhatsApp 210 MB",
+                        "All apps Search BlockP 42 MB Notes 180 MB UninstallGuard 1 MB WhatsApp 210 MB",
                         LABELS,
                         PKGS
                 )
@@ -206,9 +206,9 @@ public class GuardDecisionEngineTest {
                 GuardDecisionEngine.evaluateSettings(
                         "com.android.settings",
                         "com.android.settings.applications.InstalledAppDetailsTop",
-                        "Meta Muse",
+                        "Notes",
                         "",
-                        "App info Meta Muse Open Uninstall Force stop Storage & cache Clear storage",
+                        "App info Notes Open Uninstall Force stop Storage & cache Clear storage",
                         LABELS,
                         PKGS
                 )
@@ -441,15 +441,15 @@ public class GuardDecisionEngineTest {
         );
     }
 
-    // ---- 6. Extra regression tests (MiniMisha, Disable phrasing, normalization) ----
+    // ---- 6. Extra regression tests (unprotected app, Disable phrasing, normalization) ----
 
     @Test
-    public void allowsMiniMishaAppInfoAndUninstall() {
+    public void allowsUnprotectedAppInfoAndUninstall() {
         assertEquals(
                 GuardDecisionEngine.Decision.ALLOW,
                 GuardDecisionEngine.evaluatePackageInstaller(
                         "com.google.android.packageinstaller",
-                        "MiniMisha",
+                        "SampleNotes",
                         "Do you want to uninstall this app?",
                         "",
                         LABELS,
@@ -461,9 +461,9 @@ public class GuardDecisionEngineTest {
                 GuardDecisionEngine.evaluateSettings(
                         "com.android.settings",
                         "com.android.settings.applications.InstalledAppDetailsTop",
-                        "MiniMisha",
+                        "SampleNotes",
                         "",
-                        "App info MiniMisha Open Uninstall Force stop Storage & cache",
+                        "App info SampleNotes Open Uninstall Force stop Storage & cache",
                         LABELS,
                         PKGS
                 )
@@ -559,8 +559,8 @@ public class GuardDecisionEngineTest {
                         "com.android.settings",
                         "com.android.settings.spa.SpaActivity",
                         "",
-                        "MiniMisha",
-                        "App info MiniMisha Archive Uninstall Force stop Open",
+                        "SampleNotes",
+                        "App info SampleNotes Archive Uninstall Force stop Open",
                         LABELS,
                         PKGS
                 )

@@ -2,7 +2,7 @@
 <!--
   STRICT OS-LEVEL ISOLATION:
   android:packageNames guarantees Android itself physically BLOCKS this service
-  from receiving ANY event from Meta Muse, WhatsApp, Instagram, Chrome, YouTube,
+  from receiving ANY event from WhatsApp, Instagram, Chrome, YouTube, AI apps,
   banking apps, games, launchers, or SystemUI notifications.
   flagRetrieveInteractiveWindows is intentionally omitted (no reading other windows).
 -->

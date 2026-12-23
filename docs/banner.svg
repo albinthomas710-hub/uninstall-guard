@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B1120" />
+      <stop offset="100%" stop-color="#111C35" />
+    </linearGradient>
+    <linearGradient id="shieldGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#34D399" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1E293B" stroke-width="1" opacity="0.45" />
+    </pattern>
+  </defs>
+
+  <rect width="1280" height="360" rx="20" fill="url(#bg)" />
+  <rect width="1280" height="360" rx="20" fill="url(#grid)" />
+  <rect x="1" y="1" width="1278" height="358" rx="19" fill="none" stroke="#1E3A5F" stroke-width="2" />
+
+  <!-- Subtle glow behind shield -->
+  <circle cx="170" cy="180" r="110" fill="#10B981" opacity="0.12" />
+
+  <!-- Shield icon -->
+  <g transform="translate(106, 108) scale(5.4)">
+    <path fill="url(#shieldGrad)" d="M12,2L4,5v6.09c0,5.05 3.41,9.76 8,10.91c4.59,-1.15 8,-5.86 8,-10.91V5L12,2z" />
+    <path fill="#0B1120" d="M10.5,14.5l-2.5,-2.5l1.06,-1.06l1.44,1.44l3.94,-3.94l1.06,1.06z" />
+  </g>
+
+  <!-- Title & tagline -->
+  <text x="290" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="68" font-weight="800" fill="#F1F5F9" letter-spacing="-1">UninstallGuard</text>
+  <text x="292" y="202" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="25" font-weight="400" fill="#94A3B8">Free, 100% offline Android uninstall protection for self-control.</text>
+
+  <!-- Stat pills -->
+  <g transform="translate(292, 236)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="16" font-weight="600">
+    <rect x="0" y="0" width="132" height="38" rx="19" fill="#064E3B" stroke="#10B981" stroke-width="1.5" />
+    <text x="66" y="25" text-anchor="middle" fill="#6EE7B7">~46 KB APK</text>
+
+    <rect x="148" y="0" width="178" height="38" rx="19" fill="#131C31" stroke="#334155" stroke-width="1.5" />
+    <text x="237" y="25" text-anchor="middle" fill="#E2E8F0">Zero INTERNET</text>
+
+    <rect x="342" y="0" width="150" height="38" rx="19" fill="#131C31" stroke="#334155" stroke-width="1.5" />
+    <text x="417" y="25" text-anchor="middle" fill="#E2E8F0">0 Runtime Deps</text>
+
+    <rect x="508" y="0" width="166" height="38" rx="19" fill="#131C31" stroke="#334155" stroke-width="1.5" />
+    <text x="591" y="25" text-anchor="middle" fill="#E2E8F0">OS-Level Isolated</text>
+
+    <rect x="690" y="0" width="150" height="38" rx="19" fill="#1E1B4B" stroke="#6366F1" stroke-width="1.5" />
+    <text x="765" y="25" text-anchor="middle" fill="#C7D2FE">MIT License</text>
+  </g>
+</svg>

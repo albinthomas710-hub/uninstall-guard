@@ -1,0 +1,35 @@
+name: Bug report
+description: Report a bypass, false positive, or layout issue on your Android device
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: device
+    attributes:
+      label: Phone model & Android version
+      placeholder: e.g., Pixel 8 / Moto Edge — Android 15
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Issue type
+      options:
+        - False positive (unprotected app or screen was blocked)
+        - Bypass (protected app could be uninstalled while locked)
+        - UI / crash / installation issue
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: 1. Tick app X\n2. Start 1 min lock\n3. Open ...
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Recent Block Log (from inside UninstallGuard)
+      placeholder: Paste the exact line(s), e.g. 11:45:02 • settings → BLOCK_APP_INFO [BlockP]
